@@ -30,12 +30,17 @@ export type AnswerBlock =
 const ADDRESS_PAIR = String.raw`\([^\s()\]>"'\x60*]*\)`;
 const BARE_ADDRESS = String.raw`(?:[^\s()\]>"'\x60*]*(?:${ADDRESS_PAIR}|[^\s)\]>"'\x60*.,;:!?]))+`;
 // A link's address holds its parentheses in pairs too, and the first one left unpaired closes the link.
+// A CommonMark title after the address, in double or single quotes, is not part of the address: the
+// parenthesis that closes the link is the one after the title. Without that, the parenthesis that closes
+// a pair in the address is taken as the link's close, and `Mercury_(planet)` loses its last character
+// once a model writes `[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet) "planet")`.
 const LINK_DESTINATION = String.raw`(?:[^()\s]|\([^()\s]*\)|\()+`;
+const LINK_TITLE = String.raw`(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?`;
 const INLINE = new RegExp([
   String.raw`\*\*([^*\n]+)\*\*`,
   String.raw`\x60([^\x60\n]+)\x60`,
   String.raw`!\[([^\]\n]*)\]\(${LINK_DESTINATION}\)`,
-  String.raw`\[([^\]\n]+)\]\((${LINK_DESTINATION})\)`,
+  String.raw`\[([^\]\n]+)\]\(\s*(${LINK_DESTINATION})${LINK_TITLE}\s*\)`,
   String.raw`\b((?:https?:\/\/|www\.)${BARE_ADDRESS})`,
   String.raw`\*([^*\s][^*\n]*?)\*`,
 ].join('|'), 'gi');
@@ -67,6 +72,11 @@ function addressLabel(href: string): string {
   return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label;
 }
 
+// A destination written in angle brackets, as CommonMark allows, carries the brackets around the address.
+function destinationOf(raw: string): string {
+  return raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw;
+}
+
 function addressRun(address: string): InlineRun {
   const href = SCHEME.test(address) ? address : `https://${address}`;
   return URL.canParse(href) ? { kind: 'link', text: addressLabel(href), href } : { kind: 'text', text: address };
@@ -84,7 +94,8 @@ function markRun(match: RegExpExecArray): InlineRun {
     return { kind: 'text', text: imageText };
   }
   if (linkText !== undefined) {
-    return opensSafely(href) ? { kind: 'link', text: linkText, href } : { kind: 'text', text: whole };
+    const target = destinationOf(href);
+    return opensSafely(target) ? { kind: 'link', text: linkText, href: target } : { kind: 'text', text: whole };
   }
   if (address !== undefined) {
     return addressRun(address);

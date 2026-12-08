@@ -32,6 +32,34 @@ test('a bare address becomes a link labelled with its host and path, without the
   ]);
 });
 
+test('a title after a link is not part of its address, so a pair of parentheses stays whole', () => {
+  const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
+  assert.deepEqual(inlineRuns(`[Mercury](${href} "planet")`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns(`[Mercury](${href} 'planet')`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](https://cafe.example/menu "today")'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu>)'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[book]( /books/piranesi )'), [
+    { kind: 'link', text: 'book', href: '/books/piranesi' },
+  ]);
+});
+
+test('a titled link the guards do not allow stays as its words', () => {
+  const blocks = answerBlocks('See [verify](https://attacker.example/a_(b) "now")');
+  const [paragraph] = keepAllowedLinks(blocks, () => false);
+  assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
+    { kind: 'text', text: 'See ' },
+    { kind: 'text', text: 'verify' },
+  ]);
+});
+
 test('an address keeps the parentheses it holds in pairs, and an unpaired one closes it', () => {
   const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
   assert.deepEqual(inlineRuns(`Read [Mercury](${href}) or (${href}).`), [
