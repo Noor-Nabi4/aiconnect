@@ -10,7 +10,7 @@ export {
 } from './chatContent.ts';
 export type { InlineData } from './chatContent.ts';
 export { AiConnect } from './client.ts';
-export type { AiConnectOptions, ConnectionState, SdkOptions, WebSignInFailure } from './client.ts';
+export type { ActiveWebKey, AiConnectOptions, ConnectionState, SdkOptions, WebSignInFailure } from './client.ts';
 export { DICTATION_SAMPLE_RATE } from './dictation.ts';
 export type {
   Dictation, DictationEvent, DictationRequest, DictationSession, DictationStart,
@@ -26,6 +26,8 @@ export {
   androidBrowserOf, iosBrowserOf, safariLink, visitorWalletRoute, walletAppLink, walletRouteOf,
 } from './walletRoute.ts';
 export type { AndroidBrowser, WalletRoute } from './walletRoute.ts';
+export { appendAnswer } from './answerSteps.ts';
+export { isToolError, toolError } from './toolError.ts';
 export { finalAnswer, runConversation } from './toolLoop.ts';
 export type { ConversationHooks, ConversationOptions } from './toolLoop.ts';
 export type * from './types.ts';

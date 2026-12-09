@@ -1,7 +1,21 @@
 {
   "name": "@tensorpass/aiconnect-elements",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "The AI Connect interface modules as Web Components, defined by one script a page loads with a script tag, and a loader under 10 KB that loads it when a visitor reaches for a chat.",
+  "keywords": [
+    "web-components",
+    "custom-elements",
+    "ai-chat",
+    "chat-widget",
+    "chatbot",
+    "ai-search",
+    "wordpress",
+    "ai-wallet",
+    "byok",
+    "mcp",
+    "ai-connect",
+    "tensorpass"
+  ],
   "type": "module",
   "sideEffects": true,
   "license": "Apache-2.0",
@@ -25,12 +39,12 @@
     "README.md"
   ],
   "scripts": {
-    "build": "rm -rf dist && node build.mjs"
+    "build": "node build.mjs"
   },
   "devDependencies": {
-    "@tensorpass/aiconnect": "0.1.17",
-    "@tensorpass/aiconnect-design": "0.1.17",
-    "@tensorpass/aiconnect-react": "0.1.17",
+    "@tensorpass/aiconnect": "0.1.18",
+    "@tensorpass/aiconnect-design": "0.1.18",
+    "@tensorpass/aiconnect-react": "0.1.18",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.2.0",
     "esbuild": "^0.28.2",

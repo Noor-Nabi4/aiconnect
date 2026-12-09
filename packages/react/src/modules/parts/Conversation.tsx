@@ -14,16 +14,12 @@ import type { PreparedAttachment } from '@tensorpass/aiconnect/attachments';
 import type { ChatTurn } from '../../useAiChat.ts';
 import { QuestionAttachments } from './attachments/AttachmentRows.tsx';
 import { ConnectStep } from './ConnectStep.tsx';
-import { PlanOffer } from './PlanOffer.tsx';
+import { offersPlan, PlanOffer } from './PlanOffer.tsx';
 import { useActionAttribute } from './moduleAnalytics.ts';
 import { ArrowIcon } from './icons.tsx';
 import { TurnBody } from './TurnBody.tsx';
 import type { TurnView } from './TurnBody.tsx';
 import type { ModuleChat } from './useModuleChat.ts';
-
-// The refusal of a TensorPass plan without a subscription. Signed in on the page, the account's plans show in
-// the chat; through a wallet, the failure's line sends the visitor to choose a plan in the wallet.
-const PLAN_INACTIVE = 'plan_inactive';
 
 // How close to the bottom, in pixels, the visitor counts as following the answer.
 const FOLLOW_DISTANCE = 56;
@@ -113,7 +109,7 @@ export interface ConversationProps extends TurnView {
 
 export function Conversation({ chat, intro, suggestions, ...view }: ConversationProps) {
   const { moduleMessages, state } = useAiConnect();
-  const offersPlans = chat.refusal === PLAN_INACTIVE && state.status === 'connected' && state.account === 'tensorpass';
+  const offersPlans = offersPlan(chat.refusal, state);
   const logRef = useRef<HTMLDivElement>(null);
   const onScroll = useFollowAnswer(logRef, chat);
   const attachments = useMemo(() => attachmentsSoFar(chat.turns), [chat.turns]);
@@ -132,7 +128,7 @@ export function Conversation({ chat, intro, suggestions, ...view }: Conversation
         {chat.turns.map((turn, index) => (
           <li key={index} className="aic-turn">
             <Question text={turn.question} attachments={turn.attachments} unread={turn.unread} />
-            <TurnBody turn={turn} view={view} stopped={chat.stopped.includes(index)} linkAllowed={chat.linkAllowed}
+            <TurnBody turn={turn} view={view} stopped={Boolean(turn.stopped)} linkAllowed={chat.linkAllowed}
               live={chat.busy && index === chat.turns.length - 1} attachments={attachments[index]} />
           </li>
         ))}

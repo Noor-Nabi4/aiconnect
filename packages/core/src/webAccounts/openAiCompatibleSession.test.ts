@@ -109,6 +109,105 @@ test('the conversation loop runs a tool the account asks for, then streams its f
   assert.equal((calls[0].body.tools as unknown[]).length, 1);
 });
 
+// A tool source that keeps the calls it ran.
+function searchTools(): ToolSource & { ran: unknown[] } {
+  const ran: unknown[] = [];
+  return {
+    ran,
+    listTools: async () => [{ name: 'search', description: 'Search the books', inputSchema: { type: 'object' } }],
+    callTool: async (name, args) => {
+      ran.push({ name, args });
+      return 'found';
+    },
+  };
+}
+
+const INTERRUPTED = { status: 502, code: 'answer_interrupted' };
+
+test('a tool call cut at the token limit is not run, and the answer stops as interrupted', async () => {
+  // The model is writing the arguments of a call when the provider stops at the token limit.
+  const unfinished = { index: 0, id: 'call_1', function: { name: 'search', arguments: '{"q":"ca' } };
+  const cut = [
+    { choices: [{ delta: { tool_calls: [unfinished] } }] },
+    { choices: [{ delta: {}, finish_reason: 'length' }] },
+  ];
+  await assert.rejects(webSession(config(played([stream(cut)]).fetch)).chat({
+    messages: [{ role: 'user', content: 'A calm book' }],
+  }), { ...INTERRUPTED, message: 'OpenRouter: the answer reached its token limit in the middle of a tool call' });
+
+  const tools = searchTools();
+  const { fetch, calls } = played([stream(cut)]);
+  await assert.rejects(runConversation({
+    session: webSession(config(fetch)), tools, messages: [{ role: 'user', content: 'A calm book' }],
+  }), INTERRUPTED);
+  assert.deepEqual(tools.ran, []);
+  assert.equal(calls.length, 1);
+});
+
+test('a tool call whose arguments are not a JSON object is not run, and the answer stops as interrupted', async () => {
+  for (const args of ['{"q":"ca', '["calm"]']) {
+    const written = { index: 0, id: 'call_1', function: { name: 'search', arguments: args } };
+    const answer = [{ choices: [{ delta: { tool_calls: [written] }, finish_reason: 'tool_calls' }] }];
+    const tools = searchTools();
+    await assert.rejects(runConversation({
+      session: webSession(config(played([stream(answer)]).fetch)), tools,
+      messages: [{ role: 'user', content: 'A calm book' }],
+    }), { ...INTERRUPTED, message: /^OpenRouter: Tool call arguments are not/ }, args);
+    assert.deepEqual(tools.ran, [], args);
+  }
+});
+
+test('tool calls streamed with no index, as Gemini streams them, are kept and run', async () => {
+  // Gemini's OpenAI compatible stream sends each call whole, with its id and no index, and finishes with `stop`.
+  const call = (id: string, query: string) => ({
+    id, type: 'function', function: { name: 'search', arguments: JSON.stringify({ q: query }) },
+  });
+  const gemini = [
+    {
+      model: 'gemini-3.5-flash-lite',
+      choices: [{ delta: { role: 'assistant', tool_calls: [call('call_7', 'calm')] } }],
+    },
+    { choices: [{ delta: { tool_calls: [call('call_8', 'quiet')] } }] },
+    { choices: [{ delta: { role: 'assistant' }, finish_reason: 'stop' }] },
+  ];
+  const direct = await webSession(config(played([stream(gemini)]).fetch)).chat({ messages: [] });
+  assert.equal(direct.finishReason, 'toolCalls');
+  assert.deepEqual(direct.message.toolCalls, [
+    { id: 'call_7', name: 'search', arguments: { q: 'calm' } },
+    { id: 'call_8', name: 'search', arguments: { q: 'quiet' } },
+  ]);
+
+  const tools = searchTools();
+  const { fetch } = played([stream(gemini), stream(TEXT_ANSWER)]);
+  const added = await runConversation({
+    session: webSession(config(fetch)), tools, messages: [{ role: 'user', content: 'A calm book' }],
+  });
+  assert.deepEqual(tools.ran, [{ name: 'search', args: { q: 'calm' } }, { name: 'search', args: { q: 'quiet' } }]);
+  assert.equal(added.at(-1)?.content, 'Read Piranesi.');
+});
+
+test('a call streamed in pieces with no index is joined by its id, and a piece with no id starts one', async () => {
+  const pieces = [
+    { choices: [{ delta: { tool_calls: [{ id: 'call_7', function: { name: 'search', arguments: '{"q":' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ id: 'call_7', function: { arguments: '"calm"}' } }] } }] },
+    { choices: [{ delta: { tool_calls: [{ function: { name: 'search', arguments: '{"q":"quiet"}' } }] } }] },
+    { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
+  ];
+  const { message } = await webSession(config(played([stream(pieces)]).fetch)).chat({ messages: [] });
+  assert.deepEqual(message.toolCalls, [
+    { id: 'call_7', name: 'search', arguments: { q: 'calm' } },
+    { id: 'call_1', name: 'search', arguments: { q: 'quiet' } },
+  ]);
+});
+
+test('a model the provider does not offer is refused with the code the site words for it', async () => {
+  const refusal = Response.json({ error: { code: 404, message: 'No endpoints found for vendor/retired.' } },
+    { status: 404 });
+  await assert.rejects(webSession(config(played([refusal]).fetch)).chat({ messages: [] }), {
+    status: 404, message: 'OpenRouter: No endpoints found for vendor/retired.', code: 'model_unavailable',
+  });
+});
+
 test('a refused call carries the provider\'s status, its own message and the code the site words', async () => {
   const refusal = Response.json(
     { error: { type: 'plan_error', code: 'plan_site_rate_limited', message: 'Too many requests from this site.' } },

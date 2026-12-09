@@ -20,6 +20,8 @@ export interface CodeExchange {
   code: string;
   verifier: string;
   redirectUri: string;
+  // Aborted when the sign in ends before the trade does, which stops its request.
+  signal?: AbortSignal;
 }
 
 export interface WebAccount {
@@ -34,6 +36,9 @@ export interface WebAccount {
   // The plan of an account that sells one, TensorPass's, for the chat's offer to subscribe.
   plan?(store: WebAccountStore, onSignedOut: () => void): PlanAccess;
   revoke(credential: WebCredential): Promise<void>;
+  // Where the visitor deletes a credential that `revoke` cannot end, for an account whose credential keeps
+  // working after the sign out.
+  keyPage?(credential: WebCredential): Promise<string>;
 }
 
 export interface WebAccountContext {

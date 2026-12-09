@@ -28,7 +28,7 @@ import type { WalletRoute } from './walletRoute.ts';
 import { createWalletFetch } from './wireProtocols/walletFetch.ts';
 import type { WalletFetch } from './wireProtocols/walletFetch.ts';
 
-export type { ConnectionState, WebSignInFailure } from './connectionState.ts';
+export type { ActiveWebKey, ConnectionState, WebSignInFailure } from './connectionState.ts';
 
 // What a site sets on its client: its TensorPass site key, which offers the TensorPass plan's sign in to a
 // visitor without the wallet, and the models the web accounts answer with.
@@ -294,8 +294,13 @@ export class AiConnect {
       this.walletGone();
       return;
     }
+    // A connect, a disconnect or a link notice during the check sets a newer state, which the check's answer
+    // must not overwrite.
+    const checked = this.current;
     const link = await wallet.request('status').catch((): WalletLink => ({ connected: false }));
-    this.apply(wallet, link as WalletLink);
+    if (this.current === checked) {
+      this.apply(wallet, link as WalletLink);
+    }
   }
 
   private walletGone(): void {

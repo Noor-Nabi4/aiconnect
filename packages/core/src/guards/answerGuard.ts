@@ -6,8 +6,9 @@
 // a result gives it as a whole field, such as a restaurant's `website` or a shop's `email`: the result
 // is read as JSON, and a string of it that is one address and nothing else is such a field. An address
 // written inside free text, such as a review a third party planted, is none, whatever quotes surround
-// it, and a result that is not JSON gives no address at all. While the answer streams, a link or an
-// address still being written is left for the next check, so a host is judged once it is complete.
+// it, and a result that is not JSON gives no address at all. A tool's address and the answer's are compared
+// as the browser resolves them, so the answer may write the same page another way. While the answer streams,
+// a link or an address still being written is left for the next check, so a host is judged once it is complete.
 // Every address is read with the URL parser, which resolves it as the browser does on a click.
 
 import { compilePatterns } from './policy.ts';
@@ -34,7 +35,15 @@ interface Found {
 
 const ENVELOPE_TAG = /<\/?\s*(?:instructions?|tool-result|attachment|steering)-/i;
 const IMAGE = /!\[[^\]\n]*\]\(|<img\b/i;
-const EMAIL = /[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.[a-z]{2,}/gi;
+// An address's last label is a to z letters, letters in any script, as `.рф` and `.中国`, with the marks some
+// scripts write them with, as `.भारत`, or that label in its ASCII form, as `.xn--p1ai`. Read as a to z alone, an
+// address at such a domain went unseen, and the ASCII form was cut to `.xn`, so a tool's own address no longer
+// matched. The a to z label is tried before any script, so Japanese, Chinese or Thai text written right after an
+// address, as in `help@shop.exampleまでお願いします`, stays out of it. One source makes both regexes.
+const EMAIL_SOURCE = String.raw`[^\s@<>()[\]"'\x60:]+@[^\s@<>()[\]"'\x60]+\.`
+  + String.raw`(?:xn--[a-z\d-]+|[a-z]{2,}|[\p{L}\p{M}]{2,})`;
+const EMAIL = new RegExp(EMAIL_SOURCE, 'giu');
+const WHOLE_EMAIL = new RegExp(`^${EMAIL_SOURCE}$`, 'iu');
 // An address holds its parentheses in pairs, as Wikipedia's `/wiki/Mercury_(planet)` does, so a closing
 // parenthesis with no opening one before it ends the address, as the one closing a Markdown link or an
 // aside does. Cut at the first one, a tool's own address would no longer match the field that gave it.
@@ -93,10 +102,16 @@ function emails(text: string): Found[] {
   }));
 }
 
-const withoutFinalSlash = (href: string) => href.replace(/\/+$/, '');
+// An address as the browser resolves it before it sends the request, so two ways of writing one page compare
+// alike: its host in lower case, in its ASCII form and without its default port, and the letters of other scripts
+// in its path and query escaped. A model often writes `https://fr.wikipedia.org/wiki/Café` for the
+// `https://fr.wikipedia.org/wiki/Caf%C3%A9` a tool gave, and read as written, the two differed and the answer
+// stopped. The hex of an escape keeps its case, as the browser sends it: folded, `%c3` and `%C3` would pass alike
+// and let the model carry a bit of the conversation in the case of each hex letter. One final slash is left out,
+// since a site serves the same page with it or without it, and only one, so a count of slashes carries nothing.
+const resolved = (url: URL) => url.href.replace(/\/$/, '');
 
 const WHOLE_ADDRESS = /^https?:\/\/\S+$/;
-const WHOLE_EMAIL = /^[^\s@<>()[\]"'`:]+@[^\s@<>()[\]"'`]+\.[a-z]{2,}$/i;
 
 // The strings of a parsed result, at any depth.
 function stringsIn(value: unknown): string[] {
@@ -120,7 +135,7 @@ function fieldsOf(result: string): string[] {
 interface ToolFields {
   // How many results of the list were read.
   results: number;
-  // The fields that are one web address and nothing else.
+  // The fields that are one web address and nothing else, as the browser resolves them.
   addresses: Set<string>;
   // The fields that are one email address and nothing else, in lower case.
   emails: Set<string>;
@@ -135,8 +150,9 @@ function toolFields(results: readonly string[] = []): ToolFields {
   fieldsRead.set(results, read);
   for (; read.results < results.length; read.results += 1) {
     for (const field of fieldsOf(results[read.results])) {
-      if (WHOLE_ADDRESS.test(field)) {
-        read.addresses.add(withoutFinalSlash(field));
+      const url = WHOLE_ADDRESS.test(field) ? parsedUrl(field) : null;
+      if (url) {
+        read.addresses.add(resolved(url));
       } else if (WHOLE_EMAIL.test(field)) {
         read.emails.add(field.toLowerCase());
       }
@@ -201,7 +217,7 @@ export function leadsToSitePage(href: string, origin = NO_PAGE_ORIGIN): boolean 
 }
 
 // Whether an answer may link to `href`: a path of the site, a page of its origin or of an allowed host,
-// an address a tool returned as a field, as it is, or a mailto: link whose every address the
+// an address a tool returned as a field, however it is written, or a mailto: link whose every address the
 // conversation allows.
 export function linkAllowed(href: string, context: AnswerContext): boolean {
   if (leadsToSitePage(href, context.origin)) {
@@ -215,7 +231,7 @@ export function linkAllowed(href: string, context: AnswerContext): boolean {
   if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
     return false;
   }
-  return hostAllowed(url.hostname, context) || toolFields(context.toolResults).addresses.has(withoutFinalSlash(href));
+  return hostAllowed(url.hostname, context) || toolFields(context.toolResults).addresses.has(resolved(url));
 }
 
 function patternStop(text: string, policy: GuardPolicy): AnswerVerdict {

@@ -1,11 +1,14 @@
 // The OpenAI chat completions protocol as a web account speaks it: the chat format written as a request
-// body, and the streamed chunks gathered back into one answer, its tool calls rebuilt from their deltas.
+// body, and the streamed chunks gathered back into one answer, its tool calls rebuilt from their deltas, matched
+// by their index or, from a provider that numbers none, by their id, and their arguments read by the parser the
+// wire protocols share.
 // OpenRouter and TensorPass's plan gateway both answer in it.
 
 import type {
   ChatMessage, ChatRequest, ChatResponse, ContentPart, FinishReason, ResponseFormat, ToolCall, ToolChoice,
   ToolDefinition, Usage,
 } from '../types.ts';
+import { parseToolArguments } from '../toolArguments.ts';
 
 // The name OpenAI requires on a JSON schema, for a site that gave its schema none.
 const SCHEMA_NAME = 'answer';
@@ -18,8 +21,9 @@ const FINISH_REASONS: Record<string, FinishReason> = {
   content_filter: 'contentFilter',
 };
 
+// OpenAI numbers each call with `index`. Gemini's OpenAI compatible stream leaves it out and sends each call whole.
 interface ToolCallDelta {
-  index: number;
+  index?: number;
   id?: string;
   function?: { name?: string; arguments?: string };
 }
@@ -108,15 +112,12 @@ export function requestBody(model: string, request: ChatRequest): Record<string,
   };
 }
 
-function parseArguments(raw: string): Record<string, unknown> {
-  if (!raw.trim()) {
-    return {};
-  }
-  try {
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+// A tool call as its deltas arrive, with the number the provider gave it, if any.
+interface PartialCall {
+  index?: number;
+  id: string;
+  name: string;
+  arguments: string;
 }
 
 // The answer as its chunks arrive: the text, the tool calls, the finish reason, the model and the usage
@@ -126,7 +127,7 @@ export class AnswerAssembly {
   model: string;
   private reason: string | undefined;
   private usage: WireUsage | undefined;
-  private readonly partials: { id: string; name: string; arguments: string }[] = [];
+  private readonly partials: PartialCall[] = [];
 
   constructor(model: string) {
     this.model = model;
@@ -139,7 +140,7 @@ export class AnswerAssembly {
     const choice = chunk.choices?.[0];
     this.reason = choice?.finish_reason || this.reason;
     for (const delta of choice?.delta?.tool_calls ?? []) {
-      const partial = (this.partials[delta.index] ??= { id: '', name: '', arguments: '' });
+      const partial = this.partialOf(delta);
       partial.id ||= delta.id ?? '';
       partial.name += delta.function?.name ?? '';
       partial.arguments += delta.function?.arguments ?? '';
@@ -149,9 +150,29 @@ export class AnswerAssembly {
     return text;
   }
 
+  // The call a delta continues: the one of its `index` when the provider numbers its calls, else the one of its
+  // `id`. A delta with neither, or with a number or an id no call has yet, starts a call.
+  private partialOf(delta: ToolCallDelta): PartialCall {
+    const known = delta.index === undefined
+      ? this.partials.find((partial) => delta.id && partial.id === delta.id)
+      : this.partials.find((partial) => partial.index === delta.index);
+    if (known) {
+      return known;
+    }
+    const started: PartialCall = { index: delta.index, id: '', name: '', arguments: '' };
+    this.partials.push(started);
+    return started;
+  }
+
+  // Throws for a tool call whose arguments cannot run a tool: one cut at the token limit, whose arguments are
+  // unfinished, or one whose arguments the shared parser refuses.
   response(): ChatResponse {
-    const toolCalls: ToolCall[] = this.partials.filter(Boolean).map((partial, index) => ({
-      id: partial.id || `call_${index}`, name: partial.name, arguments: parseArguments(partial.arguments),
+    const { partials } = this;
+    if (this.reason === 'length' && partials.length) {
+      throw new Error('the answer reached its token limit in the middle of a tool call');
+    }
+    const toolCalls: ToolCall[] = partials.map((partial, index) => ({
+      id: partial.id || `call_${index}`, name: partial.name, arguments: parseToolArguments(partial.arguments),
     }));
     const finishReason = toolCalls.length ? 'toolCalls' : FINISH_REASONS[this.reason ?? ''] ?? 'stop';
     return {

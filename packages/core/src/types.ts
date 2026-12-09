@@ -152,7 +152,20 @@ export type WalletLink =
   | { connected: false }
   | { connected: true; providerName: string; model?: string; reads?: ReadableParts; dictation?: DictationMode };
 
+// What a tool call receives besides its arguments. `signal` aborts when the visitor stops the answer: a
+// source that passes it to its request cancels the call, and the conversation stops waiting either way.
+export interface ToolCallOptions {
+  signal?: AbortSignal;
+}
+
+// What a reading of the tool catalog receives. `signal` aborts when the visitor stops the answer while the
+// catalog loads: a source that passes it to its request cancels the reading, and the conversation stops waiting
+// either way.
+export interface ToolListOptions {
+  signal?: AbortSignal;
+}
+
 export interface ToolSource {
-  listTools(): Promise<ToolDefinition[]>;
-  callTool(name: string, args: Record<string, unknown>): Promise<string>;
+  listTools(options?: ToolListOptions): Promise<ToolDefinition[]>;
+  callTool(name: string, args: Record<string, unknown>, options?: ToolCallOptions): Promise<string>;
 }
